@@ -175,28 +175,29 @@ EOF
 # --------------------
 fInitGetBinaryFiles()
 {
-    local tSrc=${BASH_SOURCE##*/}
     local tFile
-    local tFileList=""
+    local tStatus=1
     local tSize
 
     # shellcheck disable=SC2020
     tSize=$(echo "$gpMaxSize" | tr 'bBKmg' 'cckMG')
 
-    cd $gpLocalTopDir >/dev/null 2>&1
-    # shellcheck disable=SC2044
-    for tFile in $(find * -type f -size +$tSize); do
+    cd -- "$gpLocalTopDir" || return 1
+    # As with the original shell glob, skip hidden entries at the top level.
+    while IFS= read -r -d '' tFile; do
+        tFile=${tFile#./}
         # If char are found outside of the space to ~ range, it is
         # probably a binary file.
-        if [ "$(tr -d '[ -~\n\r\b\f\t\v]' <$tFile | wc -c)" != "0" ]; then
-            tFileList="$tFileList $tFile"
+        if [ "$(tr -d '[ -~\n\r\b\f\t\v]' <"$tFile" | wc -c)" != "0" ]; then
+            tStatus=0
+            if [ "${1:-}" = "-0" ]; then
+                printf '%s\0' "$tFile"
+            else
+                printf '%s\n' "$tFile"
+            fi
         fi
-    done
-    if [ -n "$tFileList" ]; then
-        echo $tFileList | fComFmt
-        return 0
-    fi
-    return 1
+    done < <(find . -path './.*' -prune -o -type f -size "+$tSize" -print0)
+    return $tStatus
 } # fInitGetBinaryFiles
 
 # --------------------
@@ -374,15 +375,18 @@ EOF
 fInitMoveBinaryFiles()
 {
     local tSrc=${BASH_SOURCE##*/}
-    local tFileList
+    local -a tFileList=()
     local tFile
     local tDir
-    local tFileOnly
+    local tRelPath
     local tResult
 
-    cd $gpLocalTopDir >/dev/null 2>&1
-    tFileList=$(fInitGetBinaryFiles)
-    if [ $? -ne 0 ]; then
+    cd -- "$gpLocalTopDir" || return 1
+    # Collect the entire list before moving anything into raw/.
+    while IFS= read -r -d '' tFile; do
+        tFileList+=("$tFile")
+    done < <(fInitGetBinaryFiles -0)
+    if [ ${#tFileList[@]} -eq 0 ]; then
         return 0
     fi
     if [ "$gpAutoMove" = "false" ]; then
@@ -391,36 +395,31 @@ fInitMoveBinaryFiles()
     fi
     echo
     fLog -p notice -m "Moving large binary files." -l $tSrc:$LINENO
-    for tFile in $tFileList; do
+    for tFile in "${tFileList[@]}"; do
         tDir=${tFile%/*}
         if [ "$tDir" = "$tFile" ]; then
             tDir="."
-	    tFileOnly=$tFile
         else
-	    tFileOnly=${tFile##*/}
-            if [ ! -d $gpLocalRawDir/$tDir ]; then
-                tResult=$(mkdir -v -p $gpLocalRawDir/$tDir 2>&1)
+            if [ ! -d "$gpLocalRawDir/$tDir" ]; then
+                tResult=$(mkdir -v -p -- "$gpLocalRawDir/$tDir" 2>&1)
                 fLog -p info -m "$tResult" -l $tSrc:$LINENO
             fi
-            if [ ! -d $gpLocalRawDir/$tDir ]; then
+            if [ ! -d "$gpLocalRawDir/$tDir" ]; then
                 fError -i -m "Could not create: $gpLocalRawDir/$tDir" -l $tSrc:$LINENO
             fi
             fLog -p info -m "Exists: $gpLocalRawDir/$tDir" -l $tSrc:$LINENO
         fi
-        tResult=$(mv -v $tFile $gpLocalRawDir/$tDir)
+        tResult=$(mv -v -- "$tFile" "$gpLocalRawDir/$tDir")
         fLog -p info -m "mv: $tResult" -l $tSrc:$LINENO
-        if [ ! -s $gpLocalRawDir/$tFile ]; then
+        if [ ! -s "$gpLocalRawDir/$tFile" ]; then
             fError -i -m "Could not move: $tFile" -l $tSrc:$LINENO
         fi
-	tRelPath=$(realpath --relative-to=$tDir ./raw)
-        cd $tDir >/dev/null 2>&1
-	ln -s ${tRelPath}/$tDir/$tFileOnly .
-	cd - >/dev/null 2>&1
-        if [ ! -L $tFile ]; then
+        tRelPath=$(realpath --relative-to="$tDir" ./raw)
+        ln -s -- "$tRelPath/$tFile" "$tFile"
+        if [ ! -L "$tFile" ]; then
             fError -i -m "Could not create symlink for: $tFile" -l $tSrc:$LINENO
         fi
-        tLink=$('ls' -l $tFile | awk '{print $9,$10,$11}')
-        fLog -p notice -m "Created link: $tLink" -l $tSrc:$LINENO
+        fLog -p notice -m "Created link: $tFile -> $tRelPath/$tFile" -l $tSrc:$LINENO
     done
 
     echo
