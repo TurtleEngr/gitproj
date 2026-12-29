@@ -579,6 +579,35 @@ testInitMoveBinaryFiles()
 } # testInitMoveBinaryFiles
 
 # --------------------------------
+testInitPathsWithSpaces()
+{
+    local tLog="edit/obs-config/obs-studio/logs/2022-03-24 21-18-45.txt"
+    local tVideo="video clips/take  01.mp4"
+    local tResult
+
+    gpLocalTopDir=$HOME/issue-35
+    gpLocalRawDir=$gpLocalTopDir/raw
+    gpMaxSize=64b
+    gpAutoMove=true
+    mkdir -p "$gpLocalRawDir" "$gpLocalTopDir/${tLog%/*}" "$gpLocalTopDir/${tVideo%/*}"
+    printf '%120s\n' '' > "$gpLocalTopDir/$tLog"
+    printf '%120s\0' '' > "$gpLocalTopDir/$tVideo"
+
+    tResult=$(fInitGetBinaryFiles 2>&1)
+    assertTrue "$LINENO $tResult" $?
+    assertEquals "$LINENO" "$tVideo" "$tResult"
+
+    tResult=$(fInitMoveBinaryFiles 2>&1)
+    assertTrue "$LINENO $tResult" $?
+    assertTrue "$LINENO" "[ -L '$gpLocalTopDir/$tVideo' ]"
+    assertTrue "$LINENO" "[ -s '$gpLocalRawDir/$tVideo' ]"
+    assertTrue "$LINENO" "cmp '$gpLocalTopDir/$tVideo' '$gpLocalRawDir/$tVideo'"
+    assertTrue "$LINENO" "[ -f '$gpLocalTopDir/$tLog' ]"
+    assertFalse "$LINENO" "[ -e '$gpLocalRawDir/$tLog' ]"
+    return 0
+} # testInitPathsWithSpaces
+
+# --------------------------------
 testComMkGitFlow()
 {
     local tResult
